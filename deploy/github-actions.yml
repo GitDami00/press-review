@@ -1,0 +1,124 @@
+name: Daily Press Review (08:30 Europe/Rome)
+
+on:
+  # Esempio: copiare in .github/workflows/ di un repository PRIVATO.
+  # Trigger consigliato: uno scheduler esterno (es. Google Cloud Scheduler) che chiama
+  # l'API workflow_dispatch; i cron di GitHub qui sotto sono solo un paracadute ("best effort").
+  schedule:
+    # Ora Solare (CET, UTC+1): paracadute alle 08:45 Europe/Rome
+    - cron: '45 7 * * *'
+    # Ora Legale (CEST, UTC+2): paracadute alle 08:45 Europe/Rome
+    - cron: '45 6 * * *'
+  workflow_dispatch: # Avvio da Cloud Scheduler o manuale
+    inputs:
+      force:
+        description: "Invia anche se la rassegna di oggi risulta già inviata"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # Necessario per salvare data/history.json aggiornato nel repository
+
+concurrency:
+  group: daily-press-review
+  cancel-in-progress: false # Un run in coda attende la fine del precedente (niente invii paralleli)
+
+jobs:
+  send-press-review:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Europe/Rome
+
+    steps:
+      - name: Verifica fuso orario italiano (Ora Solare CET vs Ora Legale CEST)
+        id: time_check
+        run: |
+          ROME_OFFSET=$(TZ=Europe/Rome date +%z)
+          SCHEDULE_CRON="${{ github.event.schedule }}"
+          echo "Orario attuale in Italia (Europe/Rome): $(TZ=Europe/Rome date) (offset: $ROME_OFFSET, cron: $SCHEDULE_CRON)"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "$ROME_OFFSET" = "+0100" ] && [[ "$SCHEDULE_CRON" != *" 7 "* ]]; then
+              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "Trigger estivo ($SCHEDULE_CRON) ignorato durante l'Ora Solare (CET +0100)."
+            elif [ "$ROME_OFFSET" = "+0200" ] && [[ "$SCHEDULE_CRON" != *" 6 "* ]]; then
+              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "Trigger invernale ($SCHEDULE_CRON) ignorato durante l'Ora Legale (CEST +0200)."
+            else
+              echo "skip=false" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout repository
+        if: steps.time_check.outputs.skip != 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: main # Ultima versione di main: vede l'history.json committato da un eventuale run precedente
+
+      - name: Verifica stato invio odierno (anti-doppio invio)
+        id: sent_check
+        if: steps.time_check.outputs.skip != 'true'
+        run: |
+          TODAY_ISO=$(TZ=Europe/Rome date +%Y-%m-%d)
+          if [ "${{ inputs.force }}" != "true" ]; then
+            if grep -q "\"seen_at\": \"${TODAY_ISO}" "data/history.json" 2>/dev/null; then
+              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "✅ Rassegna del ${TODAY_ISO} già inviata: questo run termina qui senza doppi invii (usa force=true per reinviare)."
+            else
+              echo "skip=false" >> $GITHUB_OUTPUT
+              echo "🚀 Avvio invio rassegna del ${TODAY_ISO}..."
+            fi
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Configura Python 3.11
+        if: steps.time_check.outputs.skip != 'true' && steps.sent_check.outputs.skip != 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: 'requirements.txt'
+
+      - name: Installa dipendenze
+        if: steps.time_check.outputs.skip != 'true' && steps.sent_check.outputs.skip != 'true'
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Crea config.json dal secret
+        if: steps.time_check.outputs.skip != 'true' && steps.sent_check.outputs.skip != 'true'
+        env:
+          PRESS_REVIEW_CONFIG: ${{ secrets.PRESS_REVIEW_CONFIG }}
+        run: printf '%s' "$PRESS_REVIEW_CONFIG" > config.json
+
+      - name: Esegui Rassegna Stampa e invia Email
+        if: steps.time_check.outputs.skip != 'true' && steps.sent_check.outputs.skip != 'true'
+        env:
+          PYTHONUNBUFFERED: '1'
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          SMTP_SERVER: smtp.gmail.com
+          SMTP_PORT: '587'
+          IMAP_SERVER: imap.gmail.com
+          IMAP_PORT: '993'
+        run: |
+          python3 -u run_review.py --send
+
+      - name: Aggiorna storico anti-doppioni (history.json) nel repository
+        if: steps.time_check.outputs.skip != 'true' && steps.sent_check.outputs.skip != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f "data/history.json"
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(press-review): aggiorna history.json ($(date +'%Y-%m-%d'))"
+            git pull --rebase origin main
+            git push
+          else
+            echo "Nessuna modifica a history.json da salvare."
+          fi

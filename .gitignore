@@ -1,0 +1,11 @@
+.env
+config.json
+data/
+output/
+logs/
+temp/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,43 @@
+{
+  "recipient_email": "you@example.com",
+  "language": "it",
+  "time_window_hours": 24,
+  "filters": {
+    "skip_coding_tutorials": false,
+    "brief_categories": [
+      "Tutorial di programmazione pura, sintassi, networking a basso livello",
+      "Demo o changelog di tool/app personali",
+      "Workflow pratici e operativi con AI o coding agent",
+      "Puntate lifestyle, psicologia o benessere personale",
+      "Casi di cronaca minore, curiosità o true crime",
+      "Q&A personali, chiacchiere con la chat o vlog sulla vita privata dei creator"
+    ],
+    "skip_keywords": []
+  },
+  "newsletters": [
+    {
+      "id": "example_business",
+      "name": "Example Business Newsletter",
+      "sender": "newsletter@example.com",
+      "subject_filter": "",
+      "description": "Business, Tech e Mercati"
+    },
+    {
+      "id": "example_politics",
+      "name": "Example Daily Briefing",
+      "sender": "briefing@example.org",
+      "subject_filter": "Daily",
+      "description": "Politica e attualità"
+    }
+  ],
+  "youtube_channels": [
+    {
+      "name": "Example Channel",
+      "handle": "@examplechannel",
+      "channel_id": "UCxxxxxxxxxxxxxxxxxxxxxx",
+      "url": "https://www.youtube.com/@examplechannel",
+      "include_videos": true,
+      "include_streams": false
+    }
+  ]
+}
